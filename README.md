@@ -75,3 +75,18 @@ novels/
 - Google Translate is free but slow for large novels — expect scraping to take a few hours and translation significantly longer (roughly 1–3 min per chapter). Use `--step scrape` and `--step translate` as separate runs if needed.
 - `--step status` is useful to check progress mid-run or after an interruption.
 - `--step retry` re-scrapes and re-translates any chapters that were skipped or failed.
+
+## Translating an existing EPUB
+
+If you already have an EPUB file (e.g. a book you bought), `translate_epub.py` runs the
+same translation/EPUB code as the scraper on it:
+
+```bash
+python translate_epub.py --input book.epub --slug my-book --title "Meu Livro" --author "Autor"
+# steps: extract (split EPUB into chapters), translate (Google Translate), epub (rebuild with TOC)
+# other flags: --source-lang en --target-lang pt --delay 1.0 --step extract|translate|epub|status
+```
+
+Data goes to `novels/<slug>/{chapters,translated}/` + `novels/<slug>/<title>.epub`; re-running
+skips chapters already translated. Uses the `translate.googleapis.com/gtx` endpoint (the
+deep-translator endpoint sometimes answers TooManyRequests).
