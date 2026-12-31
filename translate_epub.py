@@ -39,9 +39,10 @@ class GtxTranslator:
 
     def __init__(self, source: str, target: str, timeout: int = 30):
         self.source, self.target, self.timeout = source, target, timeout
+        self.session = requests.Session()
 
     def translate(self, text: str) -> str:
-        r = requests.get(
+        r = self.session.get(
             self.URL,
             params={"client": "gtx", "sl": self.source, "tl": self.target, "dt": "t", "q": text},
             timeout=self.timeout,
@@ -126,6 +127,55 @@ def count_chapters(slug: str) -> int:
     return int(files[-1].stem) if files else 0
 
 
+def _translate_with_retry(translator, text: str) -> str:
+    for attempt in range(4):
+        try:
+            out = translator.translate(text)
+            if out:
+                return out
+        except Exception as e:
+            print(f" [translate retry {attempt + 1}: {e}]", flush=True)
+        time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"translation failed for {len(text)} chars")
+
+
+MAX_CHUNK_CHARS = 4000
+
+
+def translate_text_batched(text: str, translator) -> str:
+    """Batch paragraphs (joined by blank lines) into ~4k-char requests instead of
+    one request per paragraph; falls back to per-paragraph when the blank-line
+    count of the result doesn't match the input."""
+    paras = text.split("\n\n")
+    out = []
+    buf, buf_len = [], 0
+
+    def flush():
+        nonlocal buf, buf_len
+        if not buf:
+            return
+        res = _translate_with_retry(translator, "\n\n".join(buf))
+        parts = res.split("\n\n")
+        if len(parts) == len(buf):
+            out.extend(p.strip() for p in parts)
+        else:
+            for p in buf:
+                out.append(_translate_with_retry(translator, p).strip())
+        buf, buf_len = [], 0
+
+    for p in paras:
+        if len(p) > MAX_CHUNK_CHARS:
+            flush()
+            out.append(core.translate_text(p, translator).strip())
+            continue
+        if buf_len + len(p) + 2 > MAX_CHUNK_CHARS:
+            flush()
+        buf.append(p)
+        buf_len += len(p) + 2
+    flush()
+    return "\n\n".join(out)
+
+
 def translate_all_chapters(slug: str, source_lang: str, target_lang: str, delay: float):
     total = count_chapters(slug)
     core.translated_dir(slug).mkdir(parents=True, exist_ok=True)
@@ -142,7 +192,7 @@ def translate_all_chapters(slug: str, source_lang: str, target_lang: str, delay:
             continue
         data = json.loads(src.read_text())
         title = core.translate_title(data["title"], translator)
-        text = core.translate_text(data["text"], translator)
+        text = translate_text_batched(data["text"], translator)
         # escape XML-sensitive chars so build_epub can wrap paragraphs in <p>
         text = "\n\n".join(html.escape(p, quote=False) for p in text.split("\n\n"))
         out = {"chapter_num": ch, "title_original": data["title"], "title": title, "text": text}
